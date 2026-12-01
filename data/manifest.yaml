@@ -1,4 +1,21 @@
 # Manifest of datasets under data/raw and data/processed.
 # One entry per dataset: name, path, source (see docs/data_sources.md), retrieval date, checksum.
-# TODO: populate as data is added.
-datasets: []
+datasets:
+  - name: coal_units_maxcapacity
+    path: data/raw/coal_units_maxcapacity.csv
+    source: >-
+      AEMO NEMWEB MMSDM archive, October 2026 snapshot
+      (nemweb.com.au/Data_Archive/Wholesale_Electricity/MMSDM/2026/MMSDM_2026_10),
+      tables DUDETAILSUMMARY, DUDETAIL, DUALLOC, GENUNITS, STATION
+    source_last_updated: "2026-11-11 (files last-modified); MMSDM files generated 2026-11-09"
+    retrieved: "2026-12-01"
+    sha256: e4cde1b4b28a060efc0206cab979723b707e58c27aeb1c5798e4cee1a8d7f807
+    notes: Black/Brown coal (GENUNITS.CO2E_ENERGY_SOURCE) DUIDs registered at 2026-12-01 with DUDETAIL effective date >= 2024-01-01; 44 rows (11 old non-scheduled units dropped).
+  - name: coal_bid_profiles
+    path: data/processed/coal_bid_profiles.csv
+    source: >-
+      Derived by scripts/build_coal_bid_profile.py from NEMWEB Reports/Current/Bidmove_Complete
+      (PUBLIC_BIDMOVE_COMPLETE_20261101..20261130; 28 of 30 days - 8 and 16 Nov not published in the folder)
+      and data/raw/coal_units_maxcapacity.csv
+    retrieved: "2026-12-01"
+    notes: One time-invariant energy bid profile per scheduled coal DUID (44 rows). See script docstring for method.

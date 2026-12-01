@@ -37,3 +37,6 @@ highs.log
 Thumbs.db
 .idea/
 .vscode/
+
+# Dispatch run outputs
+results/

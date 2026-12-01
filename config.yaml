@@ -1,0 +1,36 @@
+# Dispatch engine run configuration (step 1: coal-only LP).
+# Run:  python -m nem_forecast.dispatch.run --config config.yaml
+# Solver NAME lives in config/base/solver.yaml (ADR 0002); HiGHS OPTIONS below are merged over
+# any options given there.
+
+run:
+  start: "2026-11-01 00:30"   # first interval, labelled by interval END, NEM time (UTC+10, no DST)
+  end: "2026-12-01 00:00"     # last interval, labelled by interval END (inclusive)
+  regions: [QLD1, NSW1, VIC1]
+  run_id: null                # null -> <timestamp>_<config hash>
+
+paths:
+  bid_profiles: data/processed/coal_bid_profiles.csv     # pi (PRICEBAND1-10), qhat (BANDAVAIL1-10)
+  unit_register: data/raw/coal_units_maxcapacity.csv     # Pmax (MAXCAPACITY), mlf (TLF)
+  demand: data/raw/region_op_demand_tech_generation.csv  # 5-min, labelled by interval end
+  solver_config: config/base/solver.yaml
+  results_dir: results
+
+demand:
+  column: COAL_MW   # PLACEHOLDER for net demand D (coal generation). Swap to the real series later.
+
+parameters:
+  V: 23200.0                      # market price cap, $/MWh (= highest bid in the Nov 2026 bid data)
+  floor: -1000.0                  # market floor price, $/MWh
+  delta: 0.5                      # interval length, hours
+  include_delta_in_objective: false
+  use_mlf: true                   # c = pi / mlf (clamped at floor); false -> mlf = 1
+
+bands:
+  availability_mode: full         # full | historical
+  never_offered_rule: zero        # zero (warn, zero quantity) | error
+
+outputs:
+  write_band_dispatch: false      # also write dispatch_band.csv
+
+highs_options: {}                 # e.g. {threads: 1, presolve: "on", time_limit: 3600}

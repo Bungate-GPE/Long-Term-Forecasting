@@ -1,0 +1,16 @@
+# Runtime (mirrors pyproject.toml [project.dependencies])
+pyomo
+highspy
+pyyaml
+pandas
+numpy
+
+# Notebooks / visualisation
+plotly
+nbformat
+ipykernel
+jupyter
+
+# Dev (mirrors pyproject.toml [project.optional-dependencies].dev)
+pytest
+ruff

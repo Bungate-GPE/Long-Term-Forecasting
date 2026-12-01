@@ -21,6 +21,12 @@ dev = [
     "pytest",
     "ruff",
 ]
+notebooks = [
+    "plotly",
+    "nbformat",
+    "ipykernel",
+    "jupyter",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
