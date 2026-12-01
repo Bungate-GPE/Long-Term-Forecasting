@@ -1,0 +1,3 @@
+# Validation tolerances used by invariant, consistency, regression and benchmark checks.
+# TODO: set once the validation approach is agreed. No values invented here.
+tolerances: {}

@@ -1,0 +1,4 @@
+# Network topology (regions, interconnectors, limits).
+# TODO: populate from documented sources (see docs/data_sources.md). No values invented here.
+regions: []
+interconnectors: []

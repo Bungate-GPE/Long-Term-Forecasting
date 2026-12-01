@@ -1,0 +1,13 @@
+# Solver configuration. This is the ONLY place solver choice, name and options live.
+# Model classes read this file when they create the solver; formulation code never does.
+#
+# TODO: confirm the HiGHS solver name against the installed Pyomo version.
+#   Pyomo is moving to a newer solver interface, so "appsi_highs" may be superseded or
+#   renamed. Whatever name is used must (a) solve via highspy and (b) load duals into
+#   `model.dual`. See docs/decisions/0002-solver-highs.md.
+#
+# To switch to Gurobi later, change `name` (and `options`) here only.
+solver:
+  name: appsi_highs
+  # Solver options are passed through as-is. Leave empty until values are decided.
+  options: {}

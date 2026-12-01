@@ -1,0 +1,3 @@
+# Technology definitions (costs, lifetimes, technical limits).
+# TODO: populate from documented sources (see docs/data_sources.md). No values invented here.
+technologies: {}

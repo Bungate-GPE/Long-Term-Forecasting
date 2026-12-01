@@ -1,0 +1,4 @@
+# Manifest of datasets under data/raw and data/processed.
+# One entry per dataset: name, path, source (see docs/data_sources.md), retrieval date, checksum.
+# TODO: populate as data is added.
+datasets: []
