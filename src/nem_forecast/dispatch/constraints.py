@@ -100,8 +100,6 @@ def add_objective(
     """Minimise total cost: the sum of all cost terms, scaled by the interval length only if
     include_delta_in_objective is set."""
     z = sum(term(model, inputs) for term in cost_terms)
-    print(z)
-    xxxx
     if inputs.include_delta_in_objective:
         z = inputs.delta * z
     model.obj = pyo.Objective(expr=z, sense=pyo.minimize)
