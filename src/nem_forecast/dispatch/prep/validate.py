@@ -1,20 +1,23 @@
-"""Pre-build input checks. Every problem is collected, then raised together as InputError."""
+"""Pre-build input checks that need more than one table, plus the error type.
+
+Single-table rules are in dispatch/schemas.py. Every problem is collected, then raised together
+as InputError.
+"""
 
 from __future__ import annotations
 
 import logging
 import re
+from typing import get_args
 
 import numpy as np
 import pandas as pd
 
-from nem_forecast.dispatch.config import DispatchConfig
+from nem_forecast.dispatch.config import DispatchConfig, Region
+from nem_forecast.dispatch.schemas import AVAIL_COLS, PRICE_COLS
 
 log = logging.getLogger(__name__)
 
-BANDS = tuple(range(1, 11))
-PRICE_COLS = [f"PRICEBAND{b}" for b in BANDS]
-AVAIL_COLS = [f"BANDAVAIL{b}" for b in BANDS]
 PMAX_TOL = 0.01  # relative tolerance for sum(BANDAVAIL) vs MAXCAPACITY (warning only)
 
 
@@ -30,52 +33,30 @@ def raise_if(problems: list[str]) -> None:
         )
 
 
-def check_profiles(prof: pd.DataFrame, reg: pd.DataFrame, cfg: DispatchConfig) -> list[str]:
-    """Bid-profile and unit-register checks (bands 1-10 only, finite values, consistency)."""
+def check_profile_file(prof: pd.DataFrame) -> list[str]:
+    """Whole-file bid-profile checks, made before rows outside the run's regions are dropped."""
     p: list[str] = []
-    for col in ("DUID", "REGION", *PRICE_COLS, *AVAIL_COLS):
-        if col not in prof.columns:
-            p.append(f"bid profiles: missing column {col}")
-    for col in ("DUID", "REGION", "MAXCAPACITY", "TLF", "DUDETAIL_EFFECTIVEDATE"):
-        if col not in reg.columns:
-            p.append(f"unit register: missing column {col}")
-    if p:
-        return p
     for name, cols in (("PRICEBAND", PRICE_COLS), ("BANDAVAIL", AVAIL_COLS)):
-        extra = [
-            c for c in prof.columns
-            if re.fullmatch(name + r"\d+", c) and c not in cols
-        ]
+        extra = [c for c in prof.columns if re.fullmatch(name + r"\d+", c) and c not in cols]
         if extra:
             p.append(f"bid profiles: bands must be 1-10 only, found {extra}")
-    sel = prof[prof["REGION"].isin(cfg.regions)]
-    if sel["DUID"].duplicated().any():
-        p.append(f"bid profiles: duplicate DUIDs {sorted(sel['DUID'][sel['DUID'].duplicated()])}")
+    if "REGION" in prof.columns:
+        unknown = prof.loc[~prof["REGION"].isin(get_args(Region)), "REGION"]
+        if len(unknown):
+            p.append(f"bid profiles: unknown regions {unknown.unique().tolist()}")
+    return p
+
+
+def check_units(sel: pd.DataFrame, reg: pd.DataFrame, cfg: DispatchConfig) -> list[str]:
+    """Profiles in the run's regions against the register: coverage and matching regions."""
+    p: list[str] = []
     for r in cfg.regions:
         if not (sel["REGION"] == r).any():
             p.append(f"no coal units with bid profiles in region {r}")
-    if sel[PRICE_COLS + AVAIL_COLS].isna().any().any():
-        bad = sel.loc[sel[PRICE_COLS + AVAIL_COLS].isna().any(axis=1), "DUID"].tolist()
-        p.append(f"bid profiles: missing prices/availabilities for {bad}")
-        return p
-    if (sel[AVAIL_COLS] < 0).any().any():
-        p.append("bid profiles: negative BANDAVAIL")
-    lo, hi = cfg.floor - 1e-6, cfg.V + 1e-6
-    out = sel[((sel[PRICE_COLS] < lo) | (sel[PRICE_COLS] > hi)).any(axis=1)]
-    if len(out):
-        p.append(f"bid profiles: prices outside [floor, V] for {out['DUID'].tolist()}")
-    # register
-    rsel = reg[reg["DUID"].isin(sel["DUID"])]
-    missing = sorted(set(sel["DUID"]) - set(rsel["DUID"]))
+    missing = sorted(set(sel["DUID"].dropna()) - set(reg["DUID"]))
     if missing:
         p.append(f"unit register: no row for profiled DUIDs {missing}")
-    if rsel["MAXCAPACITY"].isna().any() or (rsel["MAXCAPACITY"] <= 0).any():
-        p.append("unit register: MAXCAPACITY missing or non-positive")
-    if cfg.use_mlf and (
-        rsel["TLF"].isna().any() or (rsel["TLF"] <= 0).any() or (rsel["TLF"] > 1.5).any()
-    ):
-        p.append("unit register: TLF (mlf) missing or outside (0, 1.5]")
-    merged = sel.merge(rsel.drop_duplicates("DUID"), on="DUID", suffixes=("", "_reg"))
+    merged = sel.merge(reg.drop_duplicates("DUID"), on="DUID", suffixes=("", "_reg"))
     mism = merged[merged["REGION"] != merged["REGION_reg"]]
     if len(mism):
         p.append(f"REGION differs between profile and register for {mism['DUID'].tolist()}")

@@ -4,6 +4,8 @@ highspy
 pyyaml
 pandas
 numpy
+pydantic>=2
+pandera[pandas]>=0.24
 
 # Notebooks / visualisation
 plotly
