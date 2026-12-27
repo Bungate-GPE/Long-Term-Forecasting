@@ -1,5 +1,5 @@
 """Orchestration: read inputs, prepare band volumes and prices, build, solve, extract duals,
-write outputs.
+write outputs, check the solution.
 
 Usage:  python -m nem_forecast.dispatch.run --config config.yaml
 """
@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nem_forecast.dispatch import outputs, solve
+from nem_forecast.dispatch import checks, outputs, solve
 from nem_forecast.dispatch.config import DispatchConfig, load_config
 from nem_forecast.dispatch.io.loader import CsvLoader, Loader
 from nem_forecast.dispatch.io.writer import CsvWriter, Writer
@@ -55,7 +55,10 @@ def _solver_config(cfg: DispatchConfig) -> SolverConfig:
 
 
 def run(cfg: DispatchConfig, loader: Loader | None = None, writer: Writer | None = None) -> str:
-    """Run one dispatch solve and write outputs. Returns the run ID."""
+    print("\n\nRUNNING\n\n")
+    """Run one dispatch solve, write outputs and check the solution. Returns the run ID.
+
+    Raises CheckError if the solution fails a check; the outputs are already written by then."""
     loader = loader or CsvLoader(cfg)
     stamp = datetime.now(UTC)
     run_id = cfg.run_id or f"{stamp:%Y%m%dT%H%M%S}_{cfg.config_hash()}"
@@ -78,11 +81,11 @@ def run(cfg: DispatchConfig, loader: Loader | None = None, writer: Writer | None
 
     lam = solve.extract_balance_duals(dm)
     rho = outputs.prices_from_duals(lam, inputs)
-    res = outputs.parse_outputs(dm.model, inputs, rho, cfg.write_band_dispatch)
+    res = outputs.parse_outputs(dm.model, inputs, rho, with_band=True)  # checks need bands
 
     writer.write_region(res.region)
     writer.write_dispatch_unit(res.unit)
-    if res.band is not None:
+    if cfg.write_band_dispatch:
         writer.write_dispatch_band(res.band)
     meta: dict[str, Any] = {
         "run_id": run_id,
@@ -103,6 +106,10 @@ def run(cfg: DispatchConfig, loader: Loader | None = None, writer: Writer | None
     }
     writer.write_run_meta(meta)
     log.info("outputs written to %s", writer.location)
+
+    report = checks.DispatchChecker(inputs, res).run()
+    log.log(logging.WARNING if report.failed else logging.INFO, "%s", report.summary())
+    report.raise_if_failed()
     return run_id
 
 
