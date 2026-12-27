@@ -1,4 +1,8 @@
-"""Run configuration for the dispatch engine (loaded from config.yaml)."""
+"""Run configuration for the dispatch engine (loaded from config.yaml).
+
+The Pydantic models mirror the YAML sections and hold every rule. `load_config` checks the file
+against them and returns the flat `DispatchConfig` the engine uses.
+"""
 
 from __future__ import annotations
 
@@ -6,14 +10,104 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Self
 
 import pandas as pd
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FilePath,
+    NaiveDatetime,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from nem_forecast.shared.data_loading import load_yaml
 
-AVAILABILITY_MODES = ("full", "historical")
-NEVER_OFFERED_RULES = ("zero", "error")
+Region = Literal["QLD1", "NSW1", "VIC1", "SA1", "TAS1"]
+
+
+class _Section(BaseModel):
+    """Base for all sections: unknown keys (usually typos) and inf/NaN are errors."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class RunSection(_Section):
+    start: NaiveDatetime
+    end: NaiveDatetime
+    regions: list[Region] = Field(min_length=1)
+    run_id: str | None = None
+
+    @field_validator("start", "end")
+    @classmethod
+    def _on_half_hour(cls, v: NaiveDatetime) -> NaiveDatetime:
+        if v.minute % 30 or v.second or v.microsecond:
+            raise ValueError("must be on a half-hour boundary (intervals are labelled by end)")
+        return v
+
+    @field_validator("regions")
+    @classmethod
+    def _no_repeats(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("regions must not repeat")
+        return v
+
+    @model_validator(mode="after")
+    def _end_not_before_start(self) -> Self:
+        if self.end < self.start:
+            raise ValueError("end is before start")
+        return self
+
+
+class PathsSection(_Section):
+    bid_profiles: FilePath
+    unit_register: FilePath
+    demand: FilePath
+    solver_config: FilePath = Field(Path("config/base/solver.yaml"), validate_default=True)
+    results_dir: Path = Path("results")
+
+
+class DemandSection(_Section):
+    column: str = "COAL_MW"
+
+
+class ParametersSection(_Section):
+    V: float = Field(gt=0)
+    floor: float = Field(lt=0)
+    delta: float = 0.5
+    include_delta_in_objective: bool = False
+    use_mlf: bool = True
+
+    @field_validator("delta")
+    @classmethod
+    def _half_hour(cls, v: float) -> float:
+        if v != 0.5:
+            raise ValueError("must be 0.5 (the engine only supports half-hour intervals)")
+        return v
+
+
+class BandsSection(_Section):
+    availability_mode: Literal["full", "historical"] = "full"
+    never_offered_rule: Literal["zero", "error"] = "zero"
+
+
+class OutputsSection(_Section):
+    write_band_dispatch: bool = False
+
+
+class ConfigFile(_Section):
+    """The whole of config.yaml."""
+
+    run: RunSection
+    paths: PathsSection
+    parameters: ParametersSection
+    demand: DemandSection = DemandSection()
+    bands: BandsSection = BandsSection()
+    outputs: OutputsSection = OutputsSection()
+    highs_options: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -52,57 +146,29 @@ class DispatchConfig:
 
 
 def load_config(path: str | Path) -> DispatchConfig:
-    """Read and validate config.yaml. Raises ValueError with a clear message on bad values."""
+    """Read and validate config.yaml. Raises ValueError listing every bad value."""
     raw = load_yaml(path)
     try:
-        run, paths, par = raw["run"], raw["paths"], raw["parameters"]
-        bands = raw.get("bands", {})
-        cfg = DispatchConfig(
-            start=pd.Timestamp(run["start"]),
-            end=pd.Timestamp(run["end"]),
-            regions=tuple(run["regions"]),
-            run_id=run.get("run_id"),
-            bid_profiles=Path(paths["bid_profiles"]),
-            unit_register=Path(paths["unit_register"]),
-            demand=Path(paths["demand"]),
-            solver_config=Path(paths.get("solver_config", "config/base/solver.yaml")),
-            results_dir=Path(paths.get("results_dir", "results")),
-            demand_column=raw.get("demand", {}).get("column", "COAL_MW"),
-            V=float(par["V"]),
-            floor=float(par["floor"]),
-            delta=float(par.get("delta", 0.5)),
-            include_delta_in_objective=bool(par.get("include_delta_in_objective", False)),
-            use_mlf=bool(par.get("use_mlf", True)),
-            availability_mode=str(bands.get("availability_mode", "full")),
-            never_offered_rule=str(bands.get("never_offered_rule", "zero")),
-            write_band_dispatch=bool(raw.get("outputs", {}).get("write_band_dispatch", False)),
-            highs_options=dict(raw.get("highs_options") or {}),
-            raw=raw,
-        )
-    except KeyError as exc:
-        raise ValueError(f"config {path}: missing required key {exc}") from exc
-    _check(cfg)
-    return cfg
-
-
-def _check(cfg: DispatchConfig) -> None:
-    """Basic sanity checks on config values."""
-    problems = []
-    if cfg.end < cfg.start:
-        problems.append("run.end is before run.start")
-    for ts in (cfg.start, cfg.end):
-        if ts.minute % 30 or ts.second:
-            problems.append(f"{ts} is not on a half-hour boundary (intervals are labelled by end)")
-    if cfg.availability_mode not in AVAILABILITY_MODES:
-        problems.append(f"availability_mode must be one of {AVAILABILITY_MODES}")
-    if cfg.never_offered_rule not in NEVER_OFFERED_RULES:
-        problems.append(f"never_offered_rule must be one of {NEVER_OFFERED_RULES}")
-    if cfg.floor >= 0 or cfg.V <= 0 or cfg.delta <= 0:
-        problems.append("need floor < 0, V > 0, delta > 0")
-    if not cfg.regions:
-        problems.append("run.regions is empty")
-    if problems:
-        raise ValueError("invalid config: " + "; ".join(problems))
+        c = ConfigFile.model_validate(raw)
+    except ValidationError as exc:
+        problems = [
+            f"{'.'.join(str(part) for part in e['loc']) or 'config'}: {e['msg']}"
+            for e in exc.errors()
+        ]
+        raise ValueError(f"invalid config {path}:\n  - " + "\n  - ".join(problems)) from exc
+    return DispatchConfig(
+        start=pd.Timestamp(c.run.start),
+        end=pd.Timestamp(c.run.end),
+        regions=tuple(c.run.regions),
+        run_id=c.run.run_id,
+        **dict(c.paths),
+        demand_column=c.demand.column,
+        **dict(c.parameters),
+        **dict(c.bands),
+        **dict(c.outputs),
+        highs_options=c.highs_options or {},
+        raw=raw,
+    )
 
 
 def as_dict(cfg: DispatchConfig) -> dict[str, Any]:

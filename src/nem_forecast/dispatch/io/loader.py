@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from nem_forecast.dispatch.config import DispatchConfig
+from nem_forecast.dispatch.prep.validate import InputError
 
 
 class Loader(ABC):
@@ -15,8 +16,8 @@ class Loader(ABC):
 
     @abstractmethod
     def load_unit_register(self) -> pd.DataFrame:
-        """Unit register: DUID, REGION, MAXCAPACITY (max capacity), TLF (loss factor), effective
-        date."""
+        """Unit register: DUID, REGION, MAXCAPACITY (max capacity), MLF (marginal loss factor),
+        effective date."""
 
     @abstractmethod
     def load_bid_profiles(self) -> pd.DataFrame:
@@ -25,7 +26,10 @@ class Loader(ABC):
 
     @abstractmethod
     def load_demand(self) -> pd.DataFrame:
-        """5-minute demand: columns interval_end (NEM time), region, mw."""
+        """5-minute demand: columns interval_end (NEM time), region, mw.
+
+        Unreadable dates here and in the register are returned blank, for the schemas to report.
+        """
 
     @abstractmethod
     def input_files(self) -> dict[str, Path]:
@@ -40,9 +44,11 @@ class CsvLoader(Loader):
 
     def load_unit_register(self) -> pd.DataFrame:
         df = pd.read_csv(self._cfg.unit_register)
-        df["DUDETAIL_EFFECTIVEDATE"] = pd.to_datetime(
-            df["DUDETAIL_EFFECTIVEDATE"], format="%Y/%m/%d"
-        )
+        df = df.rename(columns={"TLF": "MLF"})  # AEMO's tables call the MLF a TLF
+        if "DUDETAIL_EFFECTIVEDATE" in df.columns:  # if not, the schema reports it
+            df["DUDETAIL_EFFECTIVEDATE"] = pd.to_datetime(
+                df["DUDETAIL_EFFECTIVEDATE"], format="%Y/%m/%d", errors="coerce"
+            )
         return df
 
     def load_bid_profiles(self) -> pd.DataFrame:
@@ -50,12 +56,17 @@ class CsvLoader(Loader):
 
     def load_demand(self) -> pd.DataFrame:
         col = self._cfg.demand_column
-        df = pd.read_csv(self._cfg.demand, usecols=["SETTLEMENTDATE", "REGIONID", col])
+        wanted = ["SETTLEMENTDATE", "REGIONID", col]
+        present = pd.read_csv(self._cfg.demand, nrows=0).columns
+        missing = [c for c in wanted if c not in present]
+        if missing:
+            raise InputError(f"demand: missing column(s) {missing} in {self._cfg.demand}")
+        df = pd.read_csv(self._cfg.demand, usecols=wanted)
         out = pd.DataFrame(
             {
-                "interval_end": pd.to_datetime(df["SETTLEMENTDATE"]),
+                "interval_end": pd.to_datetime(df["SETTLEMENTDATE"], errors="coerce"),
                 "region": df["REGIONID"],
-                "mw": df[col].astype(float),
+                "mw": df[col],
             }
         )
         return out[out["region"].isin(self._cfg.regions)].reset_index(drop=True)

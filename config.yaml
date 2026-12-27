@@ -11,7 +11,7 @@ run:
 
 paths:
   bid_profiles: data/processed/coal_bid_profiles.csv     # pi (PRICEBAND1-10), qhat (BANDAVAIL1-10)
-  unit_register: data/raw/coal_units_maxcapacity.csv     # Pmax (MAXCAPACITY), mlf (TLF)
+  unit_register: data/raw/coal_units_maxcapacity.csv     # Pmax (MAXCAPACITY), MLF (TLF in the AEMO file)
   demand: data/raw/region_op_demand_tech_generation.csv  # 5-min, labelled by interval end
   solver_config: config/base/solver.yaml
   results_dir: results
